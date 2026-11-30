@@ -146,10 +146,12 @@ header; the Worker passes it straight through to `api.endoflife.ai`.
 
 ## Version notes
 
-Current version: **1.4.4** (`SERVER_INFO.version` in `src/index.js`, `server.json`,
+Current version: **1.4.6** (`SERVER_INFO.version` in `src/index.js`, `server.json`,
 `package.json`, the `Dockerfile` `ARG VERSION`, and the site's
 `endoflife/.well-known/mcp/server-card.json` — keep them in step; the registry and
 Glama read `server.json`).
+
+1.4.6: when the API declines a version on purpose (a release line split into service packs, a number that fits two release lines), the answer now passes on the reason and the versions to ask for instead of a generic not-found. The scan_stack and check_sbom descriptions no longer say that any key raises the per-call limit: a free key checks 5 items per call, the same as no key; Starter and Pro check 25 and 50.
 
 1.4.4: check_sbom declares its sbom input as object or string (the directory portal flags an input with no type).
 

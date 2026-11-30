@@ -1,5 +1,5 @@
 /**
- * endoflife.ai — MCP Server (1.4.4)
+ * endoflife.ai — MCP Server (1.4.6)
  * ---------------------------------------------------------------------------
  * A dependency-free Cloudflare Worker that exposes endoflife.ai's lifecycle
  * intelligence to AI agents via the Model Context Protocol (MCP), using the
@@ -20,7 +20,8 @@
  *   GET  /.well-known/mcp/server-card.json  → discovery card
  *
  * Auth: optional. An incoming `X-API-Key` header is forwarded to the upstream
- * API to raise limits (any key: free, Starter or Pro); without it, callers get the free tier.
+ * API, which then meters the call on that key (Starter and Pro check more items per call; a free
+ * key raises nothing here); without it, callers get the hosted server's keyless allowance.
  *
  * Usage telemetry (1.1.0): when an Analytics Engine binding `USAGE` exists, each
  * method / tool call writes one data point (tool, client user agent, ok/error,
@@ -35,7 +36,7 @@ const SERVER_INFO = {
   title: 'endoflife.ai — Software Lifecycle Intelligence',
   // Keep in step with server.json, package.json, and the published registry /
   // Glama release versions — a mismatch here is what clients see in initialize.
-  version: '1.4.4',
+  version: '1.4.6',
 };
 
 const INSTRUCTIONS =
@@ -94,7 +95,7 @@ const TOOLS = [
       'Audit a whole stack at once. Provide a list of products (optionally with versions) — e.g. parsed from a ' +
       'package.json or Dockerfile — and get an EOL Risk Score for each, so you can see what is unsupported ' +
       'and dangerous in one call. For CycloneDX or SPDX documents use check_sbom instead. Without an API key up to 5 ' +
-      'items are checked per call (a key raises the limit); items beyond it are listed as not checked, with a note.',
+      'items are checked per call; items beyond it are listed as not checked, with a note.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -235,7 +236,7 @@ const TOOLS = [
       'Audit a CycloneDX or SPDX JSON software bill of materials. Components are mapped to tracked products and ' +
       'scored for EOL risk; unmatched components are listed honestly rather than guessed. Pass the SBOM as a JSON ' +
       'string or object. Versions resolve to their release family (python 3.12, php 7.4, ubuntu 20.04). Without an API key ' +
-      'up to 5 matched components are scored per call (a key raises the limit); larger SBOMs return the scored subset ' +
+      'up to 5 matched components are scored per call; larger SBOMs return the scored subset ' +
       'plus a note of how many were not checked.',
     inputSchema: {
       type: 'object',
@@ -454,6 +455,29 @@ function editDistance(a, b) {
   return prev[n];
 }
 
+// The API refuses some versions on purpose and says why: a release line split
+// into service packs (SQL Server 2016 = 13.0, 13.0-sp1 ... 13.0-sp3), a Firefox
+// number that could be the standard or the ESR line, a build above the vendor's
+// last published patch, a model name matching several models. Until 1.4.6 those
+// answers became "No data ... Did you mean <other products>" and the candidate
+// list was lost (2026-11-27: "mssqlserver 2016" and "sql server 2016" both
+// failed for real callers). Pass the reason and the choices through instead.
+const MSSQL_LINE_NAMES = { '17.0': '2025', '16.0': '2022', '15.0': '2019', '14.0': '2017', '13.0': '2016', '12.0': '2014', '11.0': '2012', '10.50': '2008 R2', '10.00': '2008', '9.0': '2005' };
+function versionRefusal(r, product, version) {
+  const d = (r && r.data) || {};
+  if (r.status !== 404 || !d.reason) return null;
+  let msg = `${product} ${version}: ${d.reason}.`;
+  if (Array.isArray(d.candidates) && d.candidates.length) {
+    msg += ` Ask again with one of these versions: ${d.candidates.join(', ')}` + (d.newest ? ` (newest: ${d.newest})` : '') + '.';
+    const base = String(d.candidates[0] || '').split('-')[0];
+    if (MSSQL_LINE_NAMES[base] && d.candidates.every(c => String(c).startsWith(base))) {
+      msg += ` For SQL Server, ${base} is SQL Server ${MSSQL_LINE_NAMES[base]} without a service pack and "-spN" is service pack N; pick the service pack the server is on.`;
+    }
+  }
+  if (d.last_published) msg += ` Last version the vendor published on that line: ${d.last_published}.`;
+  return toolError(msg);
+}
+
 async function notFound(request, env, what, name) {
   const slugs = await productSlugs(request, env).catch(() => []);
   const sug = suggestSlugs(name, slugs);
@@ -545,6 +569,8 @@ async function runTool(name, args, request, env) {
       if (!p) return toolError(MSG_NO_PRODUCT);
       if (!v) return toolError(`Missing "version" for ${args.product}. Send "version" as the release line, ${EX_VERSION}`);
       const r = await apiGet(`/v1/status/${p}/${v}`, request, env);
+      const refusedCheck = versionRefusal(r, args.product, args.version);
+      if (refusedCheck) return refusedCheck;
       if (r.status === 404) return notFound(request, env, `No data for ${args.product} ${args.version}.`, args.product);
       if (!r.ok) return toolError(upstreamMsg(r, `No data for ${args.product} ${args.version}.`));
       return toolJson(r.data);
@@ -556,6 +582,8 @@ async function runTool(name, args, request, env) {
         ? `/v1/score/${p}/${encodeURIComponent(String(args.version))}`
         : `/v1/score/${p}`;
       const r = await apiGet(path, request, env);
+      const refusedScore = args.version ? versionRefusal(r, args.product, args.version) : null;
+      if (refusedScore) return refusedScore;
       if (r.status === 404) return notFound(request, env, `No score for ${args.product}${args.version ? ' ' + args.version : ''}.`, args.product);
       if (!r.ok) return toolError(upstreamMsg(r, `No score for ${args.product}${args.version ? ' ' + args.version : ''}.`));
       return toolJson(r.data);
@@ -926,7 +954,7 @@ function serverCard() {
     description:
       'Software lifecycle intelligence for AI agents: end-of-life dates labelled with their source, support status, the EOL Risk Score ' +
       '(0-100, factoring EOL recency, attack surface, and CISA KEV exposure), CISA KEV exposure records, an upcoming-EOL ' +
-      'calendar, upgrade paths, SBOM checks and the EOS Edge Device feed (BOD 26-02) for 700+ products and 15,000+ versions.',
+      'calendar, upgrade paths, SBOM checks and the EOS Edge Device feed (BOD 26-02) for 700+ products and 17,000+ versions.',
     transport: { type: 'streamable-http', endpoint: 'https://mcp.endoflife.ai' },
     capabilities: { tools: {}, resources: {}, prompts: {} },
     tools: TOOLS.map(t => ({ name: t.name, description: t.description.split('. ')[0] + '.' })),
@@ -967,7 +995,7 @@ ${prompts}
 
 Resources: the site's feeds (llms.txt, EOS Edge Device feed, Exploited & Unpatchable, KEV by product, edge change log).
 
-Optional: send an "X-API-Key" header (a free, Starter or Pro key) for higher limits. No key is needed here.
+No key is needed here. Optional: an "X-API-Key" header with a Starter or Pro key checks more items per call. A free key does not raise any limit on this server.
 Health: GET /health   ·   Docs: https://endoflife.ai/mcp   ·   API: https://endoflife.ai/api
 `;
 }
@@ -993,8 +1021,11 @@ export default {
       });
     }
 
-    if (request.method === 'GET') {
-      return new Response(infoPage(), {
+    // HEAD is answered like GET (no body): directory and marketplace link
+    // checkers probe with HEAD, and a 405 here reads as a broken server
+    // (2026-11-27: every Amazon Quick check of this URL got 405).
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      return new Response(request.method === 'HEAD' ? null : infoPage(), {
         headers: { 'Content-Type': 'text/plain; charset=utf-8', ...CORS },
       });
     }

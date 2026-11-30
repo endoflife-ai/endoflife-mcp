@@ -3,7 +3,7 @@
   "name": "io.github.endoflife-ai/endoflife-mcp",
   "title": "endoflife.ai — Software Lifecycle Intelligence",
   "description": "EOL dates, risk scores, CISA KEV exposure, SBOM audits and edge-device EOS for 700+ products.",
-  "version": "1.4.4",
+  "version": "1.4.6",
   "repository": {
     "url": "https://github.com/endoflife-ai/endoflife-mcp",
     "source": "github"
@@ -16,7 +16,7 @@
       "headers": [
         {
           "name": "X-API-Key",
-          "description": "Optional endoflife.ai API key (free, Starter or Pro) for higher limits. Works without one.",
+          "description": "Optional endoflife.ai API key (Starter or Pro) to check more items per call. Works without one.",
           "isRequired": false,
           "isSecret": true
         }
