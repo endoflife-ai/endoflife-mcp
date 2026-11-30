@@ -161,7 +161,7 @@ scan_stack items as strings or a comma list), and a missing argument gets an err
 that says what to send, with an example.
 
 1.4.1: description and tool text carry the current build-computed counts
-(700+ products, 15,000+ versions) for the registry and npm listings; no behaviour change.
+(700+ products, 17,000+ versions) for the registry and npm listings; no behaviour change.
 
 1.4.0: `check_sbom` is a thin proxy to the API's `POST /v1/sbom` (one resolver for
 every surface; versions keep their release family, e.g. python 3.12, ubuntu 20.04).
